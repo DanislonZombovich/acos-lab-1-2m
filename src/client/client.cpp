@@ -58,14 +58,14 @@ std::vector<std::string> split_commas(const std::string& s) {
 }
 
 void print_chat_help(std::ostream& out) {
-    out << "Команды:\n"
-        << "  /ping [text]     Отправление пинга и дожидание понга\n"
-        << "  /nick <name>     Изменение никнейма\n"
-        << "  /history [n]     Вывод последних n сообщений из истории\n"
-        << "  /users           Вывод списка подключенных пользователей\n"
-        << "  /help            Вывод этой справки\n"
-        << "  /quit            Отключение и выход\n"
-        << "  <message>        Отправление сообщения в чат\n";
+    out << "Доступные команды:\n"
+        << "  /ping [текст]    Отправить ping и дождаться pong\n"
+        << "  /nick <имя>      Сменить никнейм (1..32 символа: A-Z, a-z, 0-9, _, -)\n"
+        << "  /history [n]     Показать последние n сообщений (или всю историю)\n"
+        << "  /users           Список подключенных пользователей\n"
+        << "  /help            Показать эту справку\n"
+        << "  /quit, /exit     Отключиться и выйти\n"
+        << "  <сообщение>      Отправить сообщение в общий чат\n";
 }
 
 }
@@ -271,7 +271,11 @@ bool ChatClient::execute_request(const Request& req, std::vector<Response>& out_
         Response resp;
         std::string read_err;
         if (!wait_and_read_one(static_cast<int>(remaining), resp, read_err)) {
-            bool fatal = !sock_.valid() || read_err == "server closed connection" || read_err.find("recv") != std::string::npos;
+            bool fatal = !sock_.valid() ||
+                         read_err == "server closed connection" ||
+                         read_err == "socket error while waiting response" ||
+                         read_err.find("recv") != std::string::npos ||
+                         read_err.find("poll") != std::string::npos;
             handle_error_state(read_err, fatal);
             error = read_err;
             return false;
@@ -285,7 +289,7 @@ bool ChatClient::execute_request(const Request& req, std::vector<Response>& out_
 
         if (resp.type == ResponseType::Error) {
             error = resp.code + ": " + resp.text;
-            handle_error_state("server error: " + error, false);
+            handle_error_state("server error: " + error, resp.code == "SERVER_FULL");
             return false;
         }
 
@@ -611,7 +615,7 @@ bool ChatClient::parse_user_input(const std::string& line, Request& out_req, boo
         return true;
     }
 
-    size_t sp = trimmed.find(' ');
+    size_t sp = trimmed.find_first_of(" \t");
     std::string cmd = (sp == std::string::npos) ? trimmed : trimmed.substr(0, sp);
     std::string rest = (sp == std::string::npos) ? "" : trim_spaces(trimmed.substr(sp + 1));
 
@@ -759,7 +763,7 @@ int ChatClient::run_interactive(std::ostream& out, std::ostream& err) {
         return 1;
     }
 
-    out << "Connected to " << config_.host << ":" << config_.port << ". Type /help for commands.\n";
+    out << "Подключено к " << config_.host << ":" << config_.port << ". Введите /help для списка команд.\n";
     out.flush();
 
     std::string stdin_buf;
@@ -792,6 +796,7 @@ int ChatClient::run_interactive(std::ostream& out, std::ostream& err) {
                 for (const auto& c : incoming) {
                     out << "[" << c.timestamp << "] " << c.sender << ": " << c.text << '\n';
                 }
+                out.flush();
                 err << "Connection closed: " << poll_err << '\n';
                 return 1;
             }

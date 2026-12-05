@@ -7,15 +7,15 @@
 namespace {
 
 void print_usage(const char* prog) {
-    std::cout << "Usage: " << prog << " [options]\n"
-              << "  --host <ip>            Server IPv4 address (default: 127.0.0.1)\n"
-              << "  --port <port>          Server TCP port (default: 8080)\n"
-              << "  --nick <name>          Initial nickname\n"
-              << "  --timeout <ms>         Response timeout in ms (default: 5000)\n"
-              << "  --ping                 Send one ping, print pong, and exit\n"
-              << "  --ping-count <n>       Send n pings and exit\n"
-              << "  --trace-states         Log client state transitions\n"
-              << "  --help                 Show this help\n";
+    std::cout << "Использование: " << prog << " [опции]\n"
+              << "  --host <ip>            IPv4-адрес сервера (по умолчанию: 127.0.0.1)\n"
+              << "  --port <port>          TCP-порт сервера (по умолчанию: 8080)\n"
+              << "  --nick <name>          Начальный никнейм\n"
+              << "  --timeout <ms>         Таймаут ожидания ответа в мс (по умолчанию: 5000)\n"
+              << "  --ping                 Отправить один ping, вывести pong и выйти\n"
+              << "  --ping-count <n>       Отправить n ping-запросов и выйти\n"
+              << "  --trace-states         Выводить переходы состояний клиента в stderr\n"
+              << "  --help, -h             Показать эту справку\n";
 }
 
 bool parse_positive_int(const std::string& val, int& out) {

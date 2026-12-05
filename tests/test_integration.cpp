@@ -406,6 +406,114 @@ void test_stalled_server_timeout() {
     assert(client.state() == chat::ClientState::CreateRequest);
 }
 
+void test_user_input_parsing() {
+    chat::Request req;
+    bool is_help = false;
+    std::string err;
+
+    assert(chat::ChatClient::parse_user_input("/help", req, is_help, err));
+    assert(is_help);
+
+    assert(chat::ChatClient::parse_user_input("/ping\thello", req, is_help, err));
+    assert(!is_help && req.type == chat::RequestType::Ping && req.text == "hello");
+
+    assert(chat::ChatClient::parse_user_input("/nick\tMaxim_1", req, is_help, err));
+    assert(!is_help && req.type == chat::RequestType::Nick && req.arg == "Maxim_1");
+
+    assert(chat::ChatClient::parse_user_input("/history 5", req, is_help, err));
+    assert(!is_help && req.type == chat::RequestType::History && req.has_limit && req.limit == 5);
+
+    assert(chat::ChatClient::parse_user_input("/users", req, is_help, err));
+    assert(!is_help && req.type == chat::RequestType::Users);
+
+    assert(chat::ChatClient::parse_user_input("/quit", req, is_help, err));
+    assert(!is_help && req.type == chat::RequestType::Quit);
+
+    assert(chat::ChatClient::parse_user_input("hello chat", req, is_help, err));
+    assert(!is_help && req.type == chat::RequestType::Msg && req.text == "hello chat");
+
+    assert(!chat::ChatClient::parse_user_input("   ", req, is_help, err));
+    assert(!chat::ChatClient::parse_user_input("/unknown", req, is_help, err));
+    assert(!chat::ChatClient::parse_user_input("/history 0", req, is_help, err));
+}
+
+void test_backpressure_pollout_and_server_full_disconnect() {
+    {
+        chat::ServerConfig scfg;
+        scfg.host = "127.0.0.1";
+        scfg.port = 0;
+        scfg.max_clients = 1;
+        scfg.poll_timeout_ms = 10;
+        ScopedServer srv(scfg);
+
+        std::string err;
+        chat::ClientConfig c1_cfg;
+        c1_cfg.host = "127.0.0.1";
+        c1_cfg.port = srv.port();
+        c1_cfg.nickname = "Holder";
+        chat::ChatClient c1(c1_cfg);
+        assert(c1.connect_to_server(err));
+
+        chat::ClientConfig c2_cfg;
+        c2_cfg.host = "127.0.0.1";
+        c2_cfg.port = srv.port();
+        chat::ChatClient c2(c2_cfg);
+        assert(c2.connect_to_server(err));
+        std::string reply;
+        assert(!c2.ping("probe", reply, err));
+        assert(err.find("SERVER_FULL") != std::string::npos);
+        assert(!c2.is_connected());
+
+        assert(c1.quit(err));
+    }
+
+    {
+        chat::ServerConfig scfg;
+        scfg.host = "127.0.0.1";
+        scfg.port = 0;
+        scfg.max_clients = 4;
+        scfg.max_history = 1000;
+        scfg.poll_timeout_ms = 10;
+        ScopedServer srv(scfg);
+
+        std::string err;
+        chat::ClientConfig writer_cfg;
+        writer_cfg.host = "127.0.0.1";
+        writer_cfg.port = srv.port();
+        writer_cfg.nickname = "BulkWriter";
+        writer_cfg.timeout_ms = 5000;
+        chat::ChatClient writer(writer_cfg);
+        assert(writer.connect_to_server(err));
+
+        std::string payload(1900, 'm');
+        for (int i = 0; i < 400; ++i) {
+            uint64_t id = 0;
+            assert(writer.send_message(payload, id, err));
+        }
+        assert(writer.quit(err));
+
+        chat::SocketFd raw = chat::connect_tcp("127.0.0.1", srv.port(), 2000, err);
+        assert(raw.valid());
+        int rcvbuf = 4096;
+        ::setsockopt(raw.get(), SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+
+        assert(chat::send_all(raw.get(), "HISTORY\nPING after_backpressure\n", 1000, err));
+        ::shutdown(raw.get(), SHUT_WR);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+        std::string line = recv_line_blocking(raw.get());
+        assert(line == "HIST_BEGIN 400");
+        for (int i = 0; i < 400; ++i) {
+            line = recv_line_blocking(raw.get());
+            assert(line.rfind("HIST_ITEM ", 0) == 0);
+        }
+        line = recv_line_blocking(raw.get());
+        assert(line == "HIST_END");
+        line = recv_line_blocking(raw.get());
+        assert(line == "PONG after_backpressure");
+    }
+}
+
 }
 
 int main() {
@@ -415,6 +523,8 @@ int main() {
     test_connection_refused();
     test_framing_half_close_and_large_history();
     test_stalled_server_timeout();
+    test_user_input_parsing();
+    test_backpressure_pollout_and_server_full_disconnect();
     std::cout << "All integration tests passed.\n";
     return 0;
 }
