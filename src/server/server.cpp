@@ -77,7 +77,7 @@ void ChatServer::step(int timeout_ms) {
         pollfd cfd{};
         cfd.fd = s.fd.get();
         cfd.events = 0;
-        if (!s.eof_received && !s.close_after_flush) {
+        if (!s.eof_received && !s.close_after_flush && s.send_buffer.empty()) {
             cfd.events |= POLLIN;
         }
         if (!s.send_buffer.empty()) {
@@ -105,6 +105,9 @@ void ChatServer::step(int timeout_ms) {
 
     size_t existing_count = pfds.size() - 1;
     for (size_t i = 0; i < existing_count; ++i) {
+        if (sessions_[i].drop_now) {
+            continue;
+        }
         short rev = pfds[i + 1].revents;
         if (rev == 0) {
             continue;
@@ -119,9 +122,9 @@ void ChatServer::step(int timeout_ms) {
         }
         if (!sessions_[i].drop_now && (rev & POLLHUP) != 0) {
             sessions_[i].eof_received = true;
-            sessions_[i].recv_buffer.clear();
-            sessions_[i].close_after_flush = true;
             if (sessions_[i].send_buffer.empty()) {
+                sessions_[i].recv_buffer.clear();
+                sessions_[i].close_after_flush = true;
                 sessions_[i].drop_now = true;
             }
         }
@@ -182,7 +185,7 @@ void ChatServer::accept_pending() {
 }
 
 void ChatServer::drain_session_frames(ClientSession& session) {
-    while (!session.drop_now && !session.close_after_flush) {
+    while (!session.drop_now && !session.close_after_flush && session.send_buffer.empty()) {
         std::string line;
         bool too_large = false;
         if (!extract_frame(session.recv_buffer, line, kMaxFrameSize, too_large, session.discarding_oversized)) {
@@ -195,7 +198,7 @@ void ChatServer::drain_session_frames(ClientSession& session) {
                 queue_response(session, err);
                 tracer_.transition(session.state, ServerState::SendResponse, "send frame size error");
                 try_flush(session);
-                if (!session.drop_now && !session.close_after_flush) {
+                if (!session.drop_now && !session.close_after_flush && session.send_buffer.empty()) {
                     tracer_.transition(session.state, ServerState::WaitRequest, "ready for next request");
                 }
                 continue;
@@ -210,7 +213,7 @@ void ChatServer::handle_client_read(size_t index) {
     ClientSession& session = sessions_[index];
     char buf[2048];
 
-    while (!session.drop_now && !session.close_after_flush && !session.eof_received) {
+    while (!session.drop_now && !session.close_after_flush && !session.eof_received && session.send_buffer.empty()) {
         ssize_t n = ::recv(session.fd.get(), buf, sizeof(buf), 0);
         if (n > 0) {
             session.recv_buffer.append(buf, static_cast<size_t>(n));
@@ -234,12 +237,10 @@ void ChatServer::handle_client_read(size_t index) {
 
     drain_session_frames(session);
 
-    if (session.eof_received && !session.drop_now) {
+    if (session.eof_received && !session.drop_now && session.send_buffer.empty()) {
         session.recv_buffer.clear();
         session.close_after_flush = true;
-        if (session.send_buffer.empty()) {
-            session.drop_now = true;
-        }
+        session.drop_now = true;
     }
 }
 
@@ -254,6 +255,12 @@ void ChatServer::handle_client_write(size_t index) {
     try_flush(session);
     if (!session.drop_now && !session.close_after_flush && session.send_buffer.empty()) {
         tracer_.transition(session.state, ServerState::WaitRequest, "outbound flushed");
+        drain_session_frames(session);
+        if (session.eof_received && !session.drop_now && session.send_buffer.empty()) {
+            session.recv_buffer.clear();
+            session.close_after_flush = true;
+            session.drop_now = true;
+        }
     }
 }
 
@@ -269,7 +276,7 @@ void ChatServer::process_line(ClientSession& session, const std::string& line) {
         queue_response(session, err);
         tracer_.transition(session.state, ServerState::SendResponse, "send error response");
         try_flush(session);
-        if (!session.drop_now) {
+        if (!session.drop_now && session.send_buffer.empty()) {
             tracer_.transition(session.state, ServerState::WaitRequest, "ready after error");
         }
         return;
@@ -285,7 +292,7 @@ void ChatServer::process_line(ClientSession& session, const std::string& line) {
             tracer_.transition(session.state, ServerState::SendResponse, "sending error response");
         }
         try_flush(session);
-        if (!session.drop_now && !session.close_after_flush) {
+        if (!session.drop_now && !session.close_after_flush && session.send_buffer.empty()) {
             tracer_.transition(session.state, ServerState::WaitRequest, "waiting next request");
         }
     }

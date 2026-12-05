@@ -15,14 +15,14 @@ void handle_signal(int) {
 }
 
 void print_usage(const char* prog) {
-    std::cout << "Usage: " << prog << " [options]\n"
-              << "  --host <ip>            Bind IPv4 address (default: 0.0.0.0)\n"
-              << "  --port <port>          TCP port, 0 for ephemeral (default: 8080)\n"
-              << "  --history-file <path>  Optional persistent history file\n"
-              << "  --max-history <n>      Max messages kept in memory (default: 1000)\n"
-              << "  --max-clients <n>      Max concurrent clients (default: 64)\n"
-              << "  --trace-states         Log server state transitions\n"
-              << "  --help                 Show this help\n";
+    std::cout << "Использование: " << prog << " [опции]\n"
+              << "  --host <ip>            IPv4-адрес для прослушивания (по умолчанию: 0.0.0.0)\n"
+              << "  --port <port>          TCP-порт, 0 - выбрать свободный (по умолчанию: 8080)\n"
+              << "  --history-file <path>  Файл для сохранения и загрузки истории чата\n"
+              << "  --max-history <n>      Максимум сообщений в памяти (по умолчанию: 1000)\n"
+              << "  --max-clients <n>      Максимум одновременных клиентов (по умолчанию: 64)\n"
+              << "  --trace-states         Выводить переходы состояний сервера в stderr\n"
+              << "  --help, -h             Показать эту справку\n";
 }
 
 bool parse_positive_arg(const std::string& val, size_t& out) {
